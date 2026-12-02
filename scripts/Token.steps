@@ -29,7 +29,7 @@ restart:
 unwatch
 wait 10
 find MapCheck SecondMap      # either one is fine
-watch Lobby Sleep Warn goto top   # in the map now: seeing the lobby, Sleep or Warn means start over from the top
+watch Lobby Sleep Warn goto leave   # in the map now: Lobby or Sleep starts over, Warn stops (see "leave:")
 find FlyCheck FlyCheck2      # either one is fine
 wait 10-18
 tap space
@@ -51,11 +51,11 @@ randomkey 1|2|3|4
 goto idle
 
 dead:
-find Lobby Sleep Warn timeout 1 else died   # back in the lobby, Sleep or Warn? start over from the top
-goto top
+find Lobby Sleep Warn timeout 1 else died   # Lobby, Sleep or Warn rather than a death?
+goto leave
 
 died:
-watch Lobby Sleep Warn goto top    # keep watching while the death screens are up
+watch Lobby Sleep Warn goto leave   # keep watching while the death screens are up
 find Again timeout 1 else deadscreen   # Again already showing? skip clicking Dead
 goto again
 
@@ -66,3 +66,10 @@ find Again
 again:
 click Again
 goto restart
+
+# --- Lobby, Sleep or Warn showed up ---------------------------------------------
+leave:
+unwatch
+find Warn timeout 1 else top      # not Warn (so Lobby or Sleep): start over from the top
+log Saw Warn, stopping the macro
+stop
