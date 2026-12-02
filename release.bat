@@ -11,7 +11,7 @@ if not defined VER ( echo Couldn't read ECHO_VERSION from src\version.h & exit /
 
 gh release view v%VER% >nul 2>&1 && ( echo v%VER% is already released. Bump the version in src\version.h first. & exit /b 1 )
 
-call build.bat || exit /b 1
+call "%~dp0build.bat" || exit /b 1
 
 if not exist notes.md ( echo Fixes and improvements.> notes.md )
 git add -A && git commit -q -m "Echo %VER%"
