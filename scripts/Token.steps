@@ -1,0 +1,68 @@
+# Token - Echo script
+# Lines starting with # are notes. "name:" lines are points the script can jump to.
+# Times are in seconds; "10-18" means a random time between 10 and 18.
+
+images customMacros\tokenResources   # the pictures, in customMacros in the Echo folder
+match 0.90              # how closely a picture must match, 0-1 (lower = more forgiving)
+scan 0.3                # seconds between screen checks
+sizes 50-200            # picture sizes to try, in percent, so it works at any resolution
+
+# --- Start: press Play -------------------------------------------------------
+# Lobby isn't watched here: you're meant to be in the lobby at this point.
+top:
+unwatch
+find Play
+wait 2
+click Play
+
+# Wait for Cancel. If it doesn't show up, press where Play was and check again.
+waitcancel:
+find Cancel timeout 4 else pressplay
+goto restart
+
+pressplay:
+click Play
+goto waitcancel
+
+# --- Restart point ------------------------------------------------------------
+restart:
+unwatch
+wait 10
+find MapCheck SecondMap      # either one is fine
+watch Lobby goto top         # in the map now: seeing the lobby means start over from the top
+find FlyCheck FlyCheck2      # either one is fine
+wait 10-18
+tap space
+wait 2
+tap space
+hold w 1-15
+hold w+s 1-15
+wait 5
+tap space
+wait 3
+tap space
+
+# --- Idle: random key every 20-95 s, watching for Dead / Again / Lobby --------
+watch Dead Again Lobby goto dead   # only one watch at a time, so "dead:" sorts out which it was
+idle:
+wait 20-95
+randomkey w|a|s|d|space 0.2-1.9
+randomkey 1|2|3|4
+goto idle
+
+dead:
+find Lobby timeout 1 else died     # back in the lobby? start over from the top
+goto top
+
+died:
+watch Lobby goto top               # keep watching while the death screens are up
+find Again timeout 1 else deadscreen   # Again already showing? skip clicking Dead
+goto again
+
+deadscreen:
+click Dead
+find Again
+
+again:
+click Again
+goto restart

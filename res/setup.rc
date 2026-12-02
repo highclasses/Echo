@@ -1,0 +1,33 @@
+// EchoSetup.exe resources: icon, manifest, and the files it installs.
+#include <winres.h>
+#include "../src/version.h"
+
+1 ICON "echo.ico"
+1 RT_MANIFEST "echo.manifest"
+
+101 RCDATA "../Echo.exe"
+102 RCDATA "../README.md"
+103 RCDATA "../scripts/Token.steps"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION ECHO_VERSION_NUM
+PRODUCTVERSION ECHO_VERSION_NUM
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Echo setup"
+      VALUE "ProductName", "Echo"
+      VALUE "FileVersion", ECHO_VERSION
+      VALUE "ProductVersion", ECHO_VERSION
+      VALUE "OriginalFilename", "EchoSetup.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

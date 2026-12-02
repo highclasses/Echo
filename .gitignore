@@ -1,0 +1,23 @@
+# Build output (binaries go on GitHub Releases, not in the repo)
+build/
+compiled/
+*.exe
+*.obj
+*.res
+Echo.exe.old
+Echo.exe.new
+
+# Personal: settings (holds the webhook URL), logs, recordings, configs
+echo.ini
+logs/
+macros/
+configs/
+*.echo
+
+# Downloaded tools
+ffmpeg/
+
+# Pictures for custom macros are shared separately, not in the repo
+customMacros/**/*.png
+customMacros/**/*.jpg
+customMacros/**/*.bmp

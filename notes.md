@@ -1,0 +1,4 @@
+- New installer (EchoSetup.exe): installs Echo for you, adds Start menu and desktop shortcuts
+- Echo now checks for updates each time it opens and can update itself in one click
+- Scripts: while watching for a picture, the log says once a minute how close it came
+- Picture folders for custom macros now live in customMacros
