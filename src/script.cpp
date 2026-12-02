@@ -6,7 +6,7 @@
 //   scan <seconds>            time between screen checks (default 0.3)
 //   area primary|all          search the main monitor (default) or every monitor
 //   res <W>x<H>               resolution the pictures were cropped at (optional, makes the first search faster)
-//   sizes <min>-<max>         picture sizes to try, in percent (default 50-200)
+//   sizes <min>-<max>         picture sizes to try, in percent (default 40-250)
 //   wait <time>               e.g. wait 2   wait 500ms   wait 10-18 (random)
 //   find <pic> [<pic>...] [timeout <time>] [else <point>]
 //                             wait until any of the pictures is on screen
@@ -22,7 +22,15 @@
 //   autoclick <pic> [<pic>...]
 //                             from now on, click a picture whenever it appears, then carry on
 //   autoclick off             stop auto-clicking
+//   on <pic> [<pic>...] click|stop|restart|webhook|goto <point>
+//                             a rule for the rest of the run: whenever the picture appears, click it,
+//                             stop the script, restart from the top, send it to the Discord webhook,
+//                             or jump to <point>. All but click and stop fire once when the picture
+//                             appears and again only after it has gone.
+//   on off                    remove all rules
+//   webhook [<text>]          send a screenshot (and the text) to the Discord webhook
 //   goto <point>   log <text>   stop
+// Picture names with spaces go in quotes: find "1 Play".
 #include "common.h"
 #include "vision.h"
 #include <map>
@@ -48,7 +56,7 @@ struct Script {
     std::wstring path, name, imageDir;
     std::vector<Step> steps;
     std::map<std::wstring, int> labels;
-    double match = 0.9, scan = 0.3, refH = 0, minScale = 0.5, maxScale = 2.0;
+    double match = 0.9, scan = 0.3, refH = 0, minScale = 0.4, maxScale = 2.5;
     bool allMonitors = false;
 };
 
@@ -59,17 +67,36 @@ std::wstring Trim(const std::wstring& s) {
     return a == std::wstring::npos ? L"" : s.substr(a, b - a + 1);
 }
 
+// Splits on spaces; "quoted text" is one token (for picture names with spaces, like "1 Play").
 std::vector<std::wstring> Split(const std::wstring& s) {
     std::vector<std::wstring> out;
     size_t i = 0;
     while (i < s.size()) {
         while (i < s.size() && iswspace(s[i])) i++;
+        if (i >= s.size()) break;
+        if (s[i] == L'"') {
+            size_t j = s.find(L'"', i + 1);
+            if (j == std::wstring::npos) j = s.size();
+            out.push_back(s.substr(i + 1, j - i - 1));
+            i = j + 1;
+            continue;
+        }
         size_t j = i;
         while (j < s.size() && !iswspace(s[j])) j++;
-        if (j > i) out.push_back(s.substr(i, j - i));
+        out.push_back(s.substr(i, j - i));
         i = j;
     }
     return out;
+}
+
+// "on <picture>... click|stop|restart|goto <point>": index one past the last picture, or 0 if malformed.
+size_t OnPicsEnd(const std::vector<std::wstring>& t) {
+    if (t.size() >= 4 && Lower(t[t.size() - 2]) == L"goto") return t.size() - 2;
+    if (t.size() >= 3) {
+        std::wstring a = Lower(t.back());
+        if (a == L"click" || a == L"stop" || a == L"restart" || a == L"webhook") return t.size() - 1;
+    }
+    return 0;
 }
 
 bool FileExists(const std::wstring& p) {
@@ -185,6 +212,8 @@ bool Parse(const std::wstring& path, Script& sc, std::wstring& err) {
         if (line.empty()) continue;
         auto tok = Split(line);
         auto bad = [&](const std::wstring& why) { err = L"Line " + std::to_wstring(lineNo) + L": " + why; return false; };
+        if (tok.empty()) continue;
+        for (const auto& t : tok) if (t.empty()) return bad(L"empty name in quotes");
 
         if (tok.size() == 1 && tok[0].back() == L':') {
             std::wstring name = Lower(tok[0].substr(0, tok[0].size() - 1));
@@ -198,7 +227,9 @@ bool Parse(const std::wstring& path, Script& sc, std::wstring& err) {
         double a, b;
         std::vector<Key> keys;
 
-        if (cmd == L"images") { if (tok.size() < 2) return bad(L"images needs a folder"); imagesArg = Trim(line.substr(line.find(L' ') + 1)); continue; }
+        if (cmd == L"images") { if (tok.size() < 2) return bad(L"images needs a folder"); imagesArg = Trim(line.substr(line.find(L' ') + 1));
+            if (imagesArg.size() >= 2 && imagesArg.front() == L'"' && imagesArg.back() == L'"') imagesArg = imagesArg.substr(1, imagesArg.size() - 2);
+            continue; }
         if (cmd == L"match") { if (tok.size() != 2 || (a = _wtof(tok[1].c_str())) <= 0 || a > 1) return bad(L"match needs a number from 0.1 to 1"); sc.match = a; continue; }
         if (cmd == L"scan") { if (tok.size() != 2 || !ParseOne(tok[1], a) || a < 0.05) return bad(L"scan needs a time like 0.3"); sc.scan = a; continue; }
         if (cmd == L"area") { if (tok.size() != 2 || (Lower(tok[1]) != L"primary" && Lower(tok[1]) != L"all")) return bad(L"area must be primary or all"); sc.allMonitors = Lower(tok[1]) == L"all"; continue; }
@@ -244,7 +275,14 @@ bool Parse(const std::wstring& path, Script& sc, std::wstring& err) {
         }
         else if (cmd == L"unwatch" || cmd == L"stop") { if (tok.size() != 1) return bad(cmd + L" takes nothing after it"); }
         else if (cmd == L"autoclick") { if (tok.size() < 2) return bad(L"autoclick <picture> [<picture>...]  or  autoclick off"); }
-        else if (cmd == L"log") {}
+        else if (cmd == L"on") {
+            if (!(tok.size() == 2 && Lower(tok[1]) == L"off")) {
+                size_t end = OnPicsEnd(tok);
+                if (end < 2) return bad(L"on <picture> click|stop|restart|webhook|goto <point>   (or: on off)");
+                if (Lower(tok[end]) == L"goto") gotos.push_back({ lineNo, Lower(tok.back()) });
+            }
+        }
+        else if (cmd == L"log" || cmd == L"webhook") {}
         else return bad(L"unknown command '" + tok[0] + L"'");
 
         Step st;
@@ -286,6 +324,8 @@ std::vector<std::wstring> PicturesOf(const Script& sc) {
             for (size_t i = 1; i + 2 < t.size(); i++) add(t[i]);
         } else if (t[0] == L"autoclick" && !(t.size() == 2 && Lower(t[1]) == L"off")) {
             for (size_t i = 1; i < t.size(); i++) add(t[i]);
+        } else if (t[0] == L"on") {
+            for (size_t i = 1, end = OnPicsEnd(t); i < end; i++) add(t[i]);
         }
     }
     return pics;
@@ -311,7 +351,17 @@ HANDLE g_thread = nullptr;
 
 void Post(UINT msg, WPARAM wp, const std::wstring& s) { if (g_hMain) PostMessageW(g_hMain, msg, wp, (LPARAM)new std::wstring(s)); }
 
-enum Res { R_OK, R_STOP, R_WATCH };
+enum Res { R_OK, R_STOP, R_WATCH, R_RULESTOP };   // R_WATCH: jump to jumpTo; R_RULESTOP: an "on ... stop" rule fired
+
+enum RuleAction { A_CLICK, A_STOP, A_RESTART, A_GOTO, A_WEBHOOK };
+struct Rule {
+    std::wstring pic;
+    RuleAction action = A_CLICK;
+    int target = 0;              // A_GOTO: step index
+    std::wstring label;          // A_GOTO: point name, for the log
+    bool wasSeen = false;        // jumps fire when the picture appears, not again until it has gone
+    double cooldown = 0;         // A_CLICK: don't click the same thing twice in a row
+};
 
 class Runner {
 public:
@@ -345,10 +395,16 @@ public:
             int next = pc + 1;
             Res r = Exec(st, next);
             if (r == R_STOP) { msg = L"Stopped"; return 1; }
+            std::wstring pct = std::to_wstring((int)std::lround(watchHitScore * 100));
+            if (r == R_RULESTOP) {
+                Log(L"Saw " + watchHit + L" (match " + pct + L"%), stopping");
+                msg = L"Stopped: saw " + watchHit;
+                return 0;
+            }
             if (r == R_WATCH) {
-                Log(L"Saw " + watchHit + L" (match " + std::to_wstring((int)std::lround(watchHitScore * 100)) + L"%), jumping to " + watchLabel);
-                next = sc.labels[watchLabel];
-                watchPics.clear();
+                Log(L"Saw " + watchHit + L" (match " + pct + L"%), " + jumpText);
+                next = jumpTo;
+                if (jumpFromWatch) watchPics.clear();
             }
             if (next == -2) { msg = L"Finished (stop)"; return 0; }
             pc = next;
@@ -356,6 +412,16 @@ public:
         }
         msg = L"Finished";
         return 0;
+    }
+
+    double Elapsed() { return Now() - start; }
+
+    void SendWebhook(const std::wstring& text) {
+        std::wstring why;
+        if (WebhookScript(sc.name, text, (int64_t)(Elapsed() * 1000), false, why))
+            Log(L"Sending to the webhook: " + (text.empty() ? std::wstring(L"(screenshot)") : text));
+        else
+            Log(L"Webhook not sent: " + why);
     }
 
     void ReleaseAll() {
@@ -373,6 +439,10 @@ private:
     std::vector<std::wstring> watchPics;
     std::wstring watchLabel, watchHit;
     double watchHitScore = 0, watchBest = 0, nextWatchReport = 0;
+    std::vector<Rule> rules;                       // "on" rules: active for the whole run
+    int jumpTo = 0;                                // where R_WATCH jumps
+    std::wstring jumpText;                         // "jumping to dead" / "restarting from the top"
+    bool jumpFromWatch = false;                    // a one-shot "watch" fired (cleared after the jump)
     std::vector<std::wstring> autoPics;            // clicked whenever they appear
     std::map<std::wstring, double> autoCooldown;   // don't click the same button twice in a row
     std::vector<Key> held;
@@ -409,7 +479,12 @@ private:
     bool CheckWatch(const ScreenShot& shot) {
         for (const std::wstring& n : watchPics) {
             MatchResult m = Look(shot, n);
-            if (m.found) { Remember(n, m); watchHit = n; watchHitScore = m.score; return true; }
+            if (m.found) {
+                Remember(n, m);
+                watchHit = n; watchHitScore = m.score;
+                jumpTo = sc.labels[watchLabel]; jumpText = L"jumping to " + watchLabel; jumpFromWatch = true;
+                return true;
+            }
             watchBest = std::max(watchBest, m.score);
         }
         // Once a minute, say how close the watched pictures came. Long quiet stretches then show the
@@ -446,7 +521,51 @@ private:
         return clicked;
     }
 
-    bool Background() const { return !watchPics.empty() || !autoPics.empty(); }
+    // Checks the "on" rules. Click rules click (and set clicked). Returns R_WATCH for a jump,
+    // R_RULESTOP for a stop, otherwise R_OK.
+    Res CheckRules(const ScreenShot& shot, bool& clicked) {
+        for (Rule& r : rules) {
+            if (r.action == A_CLICK && Now() < r.cooldown) continue;
+            MatchResult m = Look(shot, r.pic);
+            bool appeared = m.found && !r.wasSeen;
+            r.wasSeen = m.found;
+            if (!m.found) continue;
+            if (r.action == A_CLICK) {
+                seen[r.pic] = { m.x, m.y };
+                globalScale = m.scale;
+                ClickAt({ m.x, m.y }, false, false);
+                r.cooldown = Now() + 1.5;
+                Log(L"Clicked " + r.pic + L" (match " + std::to_wstring((int)std::lround(m.score * 100)) + L"%)");
+                clicked = true;
+                continue;
+            }
+            if (r.action != A_STOP && !appeared) continue;   // still showing since its last jump
+            if (r.action == A_WEBHOOK) {   // tell Discord, then carry on
+                std::wstring n = r.pic.size() > 4 ? r.pic.substr(0, r.pic.size() - 4) : r.pic;
+                if (n.rfind(L"webhook ", 0) == 0) n = n.substr(8);   // "webhook Reward.png" -> "Reward"
+                SendWebhook(L"Saw " + n + L" (match " + std::to_wstring((int)std::lround(m.score * 100)) + L"%)");
+                continue;
+            }
+            Remember(r.pic, m);
+            watchHit = r.pic; watchHitScore = m.score; jumpFromWatch = false;
+            if (r.action == A_STOP) return R_RULESTOP;
+            jumpTo = r.action == A_RESTART ? 0 : r.target;
+            jumpText = r.action == A_RESTART ? L"restarting from the top" : L"jumping to " + r.label;
+            return R_WATCH;
+        }
+        return R_OK;
+    }
+
+    // One background check on a fresh screenshot: auto-clicks, rules, then the one-shot watch.
+    Res CheckBackground(const ScreenShot& shot, bool& clicked) {
+        clicked = CheckAuto(shot);
+        Res r = CheckRules(shot, clicked);
+        if (r != R_OK) return r;
+        if (!watchPics.empty() && CheckWatch(shot)) return R_WATCH;
+        return R_OK;
+    }
+
+    bool Background() const { return !watchPics.empty() || !autoPics.empty() || !rules.empty(); }
 
     void Remember(const std::wstring& n, const MatchResult& m) {
         seen[n] = { m.x, m.y };
@@ -464,8 +583,9 @@ private:
             if (Background() && now >= nextScan) {
                 ScreenShot shot;
                 if (CaptureScreen(shot, sc.allMonitors)) {
-                    CheckAuto(shot);
-                    if (CheckWatch(shot)) return R_WATCH;
+                    bool clicked = false;
+                    Res r = CheckBackground(shot, clicked);
+                    if (r != R_OK) return r;
                 }
                 nextScan = Now() + sc.scan;
             }
@@ -479,22 +599,26 @@ private:
 
     Res Find(const std::vector<std::wstring>& names, double timeout, int elseTarget, int& next) {
         double start = Now();
+        double bestEver = 0;
         for (;;) {
             if (g_stop) return R_STOP;
             double t0 = Now();
             ScreenShot shot;
             if (CaptureScreen(shot, sc.allMonitors)) {
-                if (CheckAuto(shot)) {   // the screen just changed; look again on a fresh capture
+                bool clicked = false;
+                Res bg = CheckBackground(shot, clicked);
+                if (bg != R_OK) return bg;
+                if (clicked) {   // the screen just changed; look again on a fresh capture
                     Res r = Wait(0.3);
                     if (r != R_OK) return r;
                     continue;
                 }
-                if (!watchPics.empty() && CheckWatch(shot)) return R_WATCH;
                 double best = 0;
                 for (const std::wstring& n : names) {
                     MatchResult m = Look(shot, n);
                     if (m.found) { Remember(n, m); Log(L"Found " + n + L" (match " + std::to_wstring((int)std::lround(m.score * 100)) + L"%)"); return R_OK; }
                     best = std::max(best, m.score);
+                    bestEver = std::max(bestEver, m.score);
                 }
                 if (GetTickCount64() - lastStatus > 700) {
                     wchar_t b[96];
@@ -503,6 +627,10 @@ private:
                 }
             }
             if (timeout > 0 && Now() - start >= timeout) {
+                std::wstring ns;
+                for (const std::wstring& n : names) ns += (ns.empty() ? L"" : L", ") + n;
+                Log(L"Didn't find " + ns + L" (closest " + std::to_wstring((int)std::lround(bestEver * 100)) +
+                    L"%, need " + std::to_wstring((int)std::lround(sc.match * 100)) + L"%)");
                 if (elseTarget >= 0) next = elseTarget;
                 return R_OK;
             }
@@ -637,8 +765,26 @@ private:
             }
             return R_OK;
         }
+        if (c == L"on") {
+            if (t.size() == 2 && Lower(t[1]) == L"off") { rules.clear(); return R_OK; }
+            size_t end = OnPicsEnd(t);
+            Rule base;
+            std::wstring a = Lower(t[end]);
+            if (a == L"goto") { base.action = A_GOTO; base.label = Lower(t.back()); base.target = sc.labels[base.label]; }
+            else base.action = a == L"click" ? A_CLICK : a == L"stop" ? A_STOP : a == L"webhook" ? A_WEBHOOK : A_RESTART;
+            for (size_t i = 1; i < end; i++) {
+                Rule r = base;
+                r.pic = PicName(t[i]);
+                auto it = std::find_if(rules.begin(), rules.end(), [&](const Rule& x) { return x.pic == r.pic; });
+                // A picture has one rule; the newest wins. Keep wasSeen so a restart that runs this line
+                // again doesn't fire the rule again while its picture is still showing.
+                if (it != rules.end()) { r.wasSeen = it->wasSeen; *it = r; } else rules.push_back(r);
+            }
+            return R_OK;
+        }
         if (c == L"stop") { next = -2; return R_OK; }
         if (c == L"log") { Log(st.text.size() > 4 ? st.text.substr(4) : L""); return R_OK; }
+        if (c == L"webhook") { SendWebhook(st.text.size() > 8 ? st.text.substr(8) : L""); return R_OK; }
         return R_OK;
     }
 };
@@ -651,6 +797,8 @@ DWORD WINAPI ScriptThread(void* p) {
     int code = r->Run(msg);
     r->ReleaseAll();
     r->WriteLog(msg);
+    std::wstring why;   // "ping when finished" also covers scripts
+    if (WebhookScript(r->sc.name, msg, (int64_t)(r->Elapsed() * 1000), true, why)) r->WriteLog(L"Sent the finish message to the webhook");
     timeEndPeriod(1);
     delete r;
     Post(WM_APP_SCRIPTDONE, (WPARAM)code, msg);

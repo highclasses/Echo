@@ -229,6 +229,8 @@ void SendReport(LoopReport r, WhConfig cfg) {
     case 0: headline = L"\u2705 Loop " + Commas(r.loop) + L" finished"; break;
     case 1: headline = L"\U0001F3C1 Playback finished after " + Commas(r.loop) + (r.loop == 1 ? L" loop" : L" loops"); color = 0x3DDC84; break;
     case 2: headline = L"\u23F9\uFE0F Playback stopped after " + Commas(r.loop) + (r.loop == 1 ? L" loop" : L" loops"); color = 0xFF4D5E; break;
+    case 4: headline = L"\U0001F4E3 " + (r.text.empty() ? L"Message from your macro" : r.text); break;
+    case 5: headline = L"⏹️ " + r.text; color = 0xFF4D5E; break;
     default: headline = L"\U0001F9EA Test message - your webhook works"; break;
     }
     std::wstring desc = headline;
@@ -238,7 +240,12 @@ void SendReport(LoopReport r, WhConfig cfg) {
     swprintf(speed, 32, L"%gx", r.speed);
     std::wstring loopTxt = r.totalLoops > 0 ? Commas(r.loop) + L" / " + Commas(r.totalLoops)
                                             : Commas(r.loop) + L"  (continuous)";
-    std::string fields = Field(L"Loop", loopTxt);
+    std::string fields;
+    if (r.kind >= 4) {   // from a step script: just the macro and how long it has run
+        fields = Field(L"Macro", r.macroName);
+        fields += "," + Field(L"Running for", FormatDuration(r.elapsedMs));
+    } else {
+    fields = Field(L"Loop", loopTxt);
     fields += "," + Field(L"Elapsed", FormatDuration(r.elapsedMs));
     if (r.kind == 0) fields += "," + Field(L"This loop", FormatDuration(r.loopMs));
     if (r.loop > 0) fields += "," + Field(L"Average loop", FormatDuration(r.elapsedMs / r.loop));
@@ -248,6 +255,7 @@ void SendReport(LoopReport r, WhConfig cfg) {
     fields += "," + Field(L"Macro", r.macroName.empty() ? L"Unsaved recording" : r.macroName);
     fields += "," + Field(L"Events", Commas((long long)r.events));
     if (r.kind == 0 && cfg.everyN > 1) fields += "," + Field(L"Reports", L"Every " + Commas(cfg.everyN) + L" loops");
+    }
 
     std::wstring footer = L"Echo";
     if (haveShot) footer += L"  \u2022  Screenshot: " + method;
@@ -269,7 +277,7 @@ void SendReport(LoopReport r, WhConfig cfg) {
 
     DWORD status = 0;
     std::wstring err;
-    std::wstring when = r.kind == 3 ? L"Test" : (r.kind == 0 ? L"Loop " + Commas(r.loop) : L"Final report");
+    std::wstring when = r.kind == 3 ? L"Test" : r.kind == 4 ? L"Script message" : (r.kind == 0 ? L"Loop " + Commas(r.loop) : L"Final report");
     if (!HttpPost(cfg.url, body, L"multipart/form-data; boundary=" + FromUtf8(b), status, err))
         PostStatus(WM_APP_WHSTATUS, when + L": " + err);
     else if (status == 200 || status == 204)
@@ -438,4 +446,26 @@ void WebhookSendTest() {
     r.totalLoops = g_set.continuous ? 0 : g_set.repeatCount;
     PostStatus(WM_APP_WHSTATUS, L"Sending test...");
     std::thread([r, cfg] { SendReport(r, cfg); }).detach();
+}
+
+std::atomic<bool> g_scriptBusy{ false };
+
+bool WebhookScript(const std::wstring& macroName, const std::wstring& text, int64_t elapsedMs, bool final, std::wstring& why) {
+    WhConfig cfg = Snapshot();
+    if (cfg.url.empty()) { why = L"no webhook URL (Settings > Webhook)"; return false; }
+    if (!cfg.enabled) { why = L"the webhook is turned off (Settings > Webhook)"; return false; }
+    if (final && !cfg.ping) { why = L"finish pings are off"; return false; }
+    LoopReport r;
+    r.kind = final ? 5 : 4;
+    r.text = text;
+    r.macroName = macroName;
+    r.elapsedMs = elapsedMs;
+    if (final) {   // the last message: wait for it, Echo may be about to close (--script)
+        SendReport(r, cfg);
+        return true;
+    }
+    bool expected = false;
+    if (!g_scriptBusy.compare_exchange_strong(expected, true)) { why = L"the last one is still sending"; return false; }
+    std::thread([r, cfg] { SendReport(r, cfg); g_scriptBusy = false; }).detach();
+    return true;
 }

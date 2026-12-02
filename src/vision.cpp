@@ -228,6 +228,24 @@ MatchResult SearchAtScale(const ScreenShot& s, const Template& t, double scale) 
     }
     r.score = std::max(0.0, cands[0].score);
     r.x = cands[0].x; r.y = cands[0].y;
+    // A picture taken at a lower resolution has been blown up (and blurred) to match the screen,
+    // which costs score. Also compare the other way round: shrink that spot of the screen to the
+    // picture's own size, so both have the same amount of detail.
+    if (scale > 1.15 && r.score > 0.5) {
+        Prepared pt = Prepare(t.img, t.img.w);
+        std::vector<uint8_t> spot((size_t)tw * th);
+        int bx = r.x, by = r.y;
+        for (int dy = -1; dy <= 1; dy++)       // the blown-up match is only accurate to about a pixel
+            for (int dx = -1; dx <= 1; dx++) {
+                int sx = bx + dx, sy = by + dy;
+                if (sx < 0 || sy < 0 || sx + tw > s.img.w || sy + th > s.img.h) continue;
+                for (int y = 0; y < th; y++)
+                    std::copy_n(&s.img.px[(size_t)(sy + y) * s.img.w + sx], tw, &spot[(size_t)y * tw]);
+                std::vector<uint8_t> shrunk = ResizePlane(spot, tw, th, t.img.w, t.img.h);
+                double sc = ScoreAt(shrunk.data(), pt);
+                if (sc > r.score) { r.score = sc; r.x = sx; r.y = sy; }
+            }
+    }
     r.w = tw; r.h = th;
     r.x = s.originX + r.x + tw / 2;
     r.y = s.originY + r.y + th / 2;
@@ -319,7 +337,11 @@ MatchResult FindOnScreen(const ScreenShot& s, Template& t, double threshold, dou
     double base = std::clamp(t.learnedScale > 0 ? t.learnedScale : expectedScale, minScale, maxScale);
     add(base);
     if (t.learnedScale > 0) { add(base * 1.04); add(base / 1.04); }
-    else { add(base * 1.08); add(base / 1.08); }
+    else {
+        add(base * 1.08); add(base / 1.08);
+        add(1.0);   // many games draw buttons at a fixed pixel size whatever the resolution
+    }
+    const size_t nearCount = scales.size();   // the expected sizes, tried first
     // Trying every size is slow, so while a picture is missing do it on every 6th check only.
     if (fullSweep || t.polls % 6 == 0) {
         if (sweepRatio > 1) { lo = std::max(lo, base / sweepRatio); hi = std::min(hi, base * sweepRatio); }
@@ -328,10 +350,22 @@ MatchResult FindOnScreen(const ScreenShot& s, Template& t, double threshold, dou
 
     MatchResult best;
     t.polls++;
-    for (double sc : scales) {
-        MatchResult r = SearchAtScale(s, t, sc);
+    for (size_t i = 0; i < scales.size(); i++) {
+        MatchResult r = SearchAtScale(s, t, scales[i]);
         if (r.score > best.score) best = r;
         if (best.score >= 0.97) break;   // near-perfect: no other size will beat it
+        if (i + 1 >= nearCount && best.score >= threshold) break;   // found at an expected size: skip the sweep
+    }
+    // Close but not quite: the real size is probably between the sizes tried. Fine-tune it.
+    if (best.score < threshold && best.score >= threshold - 0.2 && best.score > 0) {
+        double c = best.scale;
+        for (double k : { 1.02, 1 / 1.02, 1.04, 1 / 1.04, 1.01, 1 / 1.01 }) {
+            double v = c * k;
+            if (v < minScale - 1e-9 || v > maxScale + 1e-9) continue;
+            MatchResult r = SearchAtScale(s, t, v);
+            if (r.score > best.score) best = r;
+            if (best.score >= threshold) break;
+        }
     }
     best.found = best.score >= threshold;
     if (best.found) t.learnedScale = best.scale;

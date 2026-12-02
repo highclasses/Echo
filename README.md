@@ -53,21 +53,58 @@ elapsed time, loop time, average loop time, time left, speed, macro name and eve
 Screenshots use ffmpeg (auto-detected, or **Download ffmpeg** installs it to `ffmpeg\`), or Windows' built-in capture.
 The webhook URL is stored in `echo.ini` and in saved configs, never in compiled exes.
 
+Picture macros can use the webhook too (it has to be turned on): a `webhook Some text` line sends a screenshot and the
+text, a picture named `webhook Reward.png` sends one whenever it shows up, and with **Also report when playback or a picture macro ends** on, Echo
+also sends a message when a picture macro finishes or stops (for example when it sees Warn).
+
+## Custom macros (the easy way)
+
+Settings > Scripts:
+
+1. Type a name and press **New macro**. Echo makes `customMacros\<Name>\` with a starter script and opens the folder.
+2. Put screenshots of the buttons in that folder and name them by what they do:
+
+   | Picture name | What it does |
+   | --- | --- |
+   | `1 Play.png` | step 1: wait for it, then click it |
+   | `2 wait Map.png` | step 2: wait for it, don't click |
+   | `3 A.png` + `3 B.png` | same number: wait for either one |
+   | `always Again.png` | click it whenever it shows up |
+   | `stop Warn.png` | stop the macro when it shows up |
+   | `restart Lobby.png` | start over from the top when it shows up |
+   | `restart 3 Dead.png` | go back to step 3 when it shows up |
+   | `webhook Reward.png` | send a screenshot to Discord when it shows up |
+
+3. Press **Build script**. Echo writes the steps and rules (open the script with **Edit** to change waits and so on;
+   building again can keep your edited steps and only update the rules).
+
+Or press **Teach**, do the thing once in your game and press F9 (or **Done teaching**). Every click saves a picture
+of what you clicked (`1.png`, `2.png`...), and key presses, holds and pauses are kept. Rule pictures stay as they are.
+
+Click the macro name at the top to switch between your macros (and scripts in `scripts\`). Run (or F8) runs the one
+that is selected.
+
 ## Scripts (picture macros)
 
-Settings > Scripts runs `.steps` files from `scripts\` (F8 runs or stops, Esc stops). `Token.steps` is included.
+Settings > Scripts runs `.steps` files (F8 runs or stops, Esc stops). `Token.steps` is included.
 Each run writes a log to `logs\<name>.log`. `Echo.exe --script file.steps` runs one without a window.
 
 Pictures are compared in grayscale, so small colour differences don't matter. Each picture is tried at sizes from
-50% to 200%, so it works at other resolutions. Once one picture is found, the script remembers your screen's scale.
+40% to 250%, so it works at other resolutions (the `res` line says what screen the pictures came from, which makes
+the first search faster). Once one picture is found, the script remembers your screen's scale.
 Crop pictures with some detail (text, icons); tiny plain patches can match the wrong thing. **Test images**
-shows which pictures are on screen and how closely they match.
+shows which pictures are on screen and how closely they match, and a `find` that gives up logs its closest match.
 
 ```
-images customMacros\tokenResources   # picture folder
+images customMacros\tokenResources   # picture folder (quotes for names with spaces)
 match 0.90                 # how close a match must be (0-1)
 scan 0.3                   # seconds between screen checks
-sizes 50-200               # sizes to try, percent
+res 1920x1080              # screen the pictures were cropped on (optional)
+sizes 40-250               # sizes to try, percent
+on Warn stop               # rules for the whole run: click | stop | restart | webhook | goto <point>
+on Lobby restart           #   (jumps fire when the picture appears, not again until it has gone)
+on "restart 3 Dead" goto step3
+webhook Round done         # send a screenshot and text to the Discord webhook
 find Play                  # wait until Play.png is on screen
 find MapCheck SecondMap    # wait until either one is on screen
 find Cancel timeout 4 else retry   # give up after 4 s and jump to "retry:"

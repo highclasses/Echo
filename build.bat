@@ -28,7 +28,7 @@ rem 2. Resources (icon + manifest)
 rc /nologo /fo build\echo.res res\echo.rc || exit /b 1
 
 rem 3. Echo.exe
-cl %CFLAGS% /Fobuild\ /FeEcho.exe src\main.cpp src\ui.cpp src\input.cpp src\player.cpp src\macro.cpp src\settings.cpp src\webhook.cpp src\logo.cpp src\script.cpp src\vision.cpp src\update.cpp build\echo.res ^
+cl %CFLAGS% /Fobuild\ /FeEcho.exe src\main.cpp src\ui.cpp src\input.cpp src\player.cpp src\macro.cpp src\settings.cpp src\webhook.cpp src\logo.cpp src\script.cpp src\vision.cpp src\update.cpp src\macros.cpp build\echo.res ^
   /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib gdiplus.lib comdlg32.lib shell32.lib winmm.lib winhttp.lib urlmon.lib ole32.lib dwmapi.lib || exit /b 1
 
 rem 4. EchoSetup.exe (carries the Echo.exe just built)

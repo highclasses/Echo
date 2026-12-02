@@ -3,6 +3,7 @@
 #include "gdip.h"
 #include <commdlg.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <cwchar>
 
@@ -97,6 +98,8 @@ std::wstring g_scriptStep;          // what the running script is doing
 std::wstring g_scriptLog;           // last thing it found / did
 std::wstring g_scriptTest;          // "Test images" report or last error
 ULONGLONG    g_scriptStartTick = 0;
+bool         g_teaching = false;    // recording is a Teach session for the selected macro
+std::wstring g_newMacroName;        // the "New macro" name box
 
 // --- Icons (drawn in a 24 x 24 box) ----------------------------------------
 enum Icon { IC_OPEN, IC_SAVE, IC_REC, IC_PLAY, IC_COMPILE, IC_SETTINGS, IC_STOP };
@@ -229,7 +232,11 @@ void PaintMain(HWND h, HDC hdc) {
     FillRound(g, RectF(sr.X - S(6, dpi), sr.Y, sr.Width + S(12, dpi), sr.Height), Sf(7, dpi), kPanel);
     std::wstring left, right;
     uint32_t leftCol = kText2;
-    if (st == ST_RECORDING) {
+    if (st == ST_RECORDING && g_teaching) {
+        left = L"●  Teaching  ·  do it in your game  ·  " + FormatDuration((int64_t)(GetTickCount64() - g_recStartTick));
+        leftCol = kAccent;
+        right = HotkeyToText(g_set.hkRecord) + L" when done";
+    } else if (st == ST_RECORDING) {
         left = L"●  Recording  ·  " + Commas(RecordedEventCount()) + L" events  ·  " +
                FormatDuration((int64_t)(GetTickCount64() - g_recStartTick));
         leftCol = kRed;
@@ -314,6 +321,16 @@ void StopRecording() {
     Macro m;
     RecordEnd(wr, m);
     g_state = ST_IDLE;
+    if (g_teaching) {   // a Teach session: turn it into the macro's steps, keep the loaded recording
+        g_teaching = false;
+        std::wstring msg;
+        TeachFinish(ScriptDefaultPath(), m, msg);
+        g_scriptTest = msg;
+        Toast(msg, 6000);
+        InvalidateRect(g_hMain, nullptr, FALSE);
+        if (g_hSettings) InvalidateRect(g_hSettings, nullptr, FALSE);
+        return;
+    }
     if (m.events.empty()) { Toast(L"Nothing was recorded"); }
     else {
         g_macro = std::move(m);
@@ -532,7 +549,8 @@ enum WType { W_SECTION, W_LABEL, W_NOTE, W_TOGGLE, W_SEG, W_SPEED, W_BUTTON, W_H
 
 enum WId {
     ID_NONE = 0, ID_HK_REC = 1, ID_HK_PLAY = 2, ID_HK_SCRIPT = 3,
-    ID_B_CHOOSE = 70, ID_B_EDIT, ID_B_TESTIMG, ID_B_RUN,
+    ID_B_CHOOSE = 70, ID_B_EDIT, ID_B_TESTIMG, ID_B_RUN, ID_B_FOLDER, ID_B_NEWMACRO, ID_B_BUILD, ID_B_TEACH, ID_B_PICK,
+    ID_E_MACRONAME = 50,
     ID_DYN_SCRIPTNAME = 90, ID_DYN_SCRIPT,
     ID_TABS = 10, ID_SPEED, ID_MOUSE, ID_CAPTURE,
     ID_CONTINUOUS = 20, ID_RECMOVES, ID_TOPMOST, ID_ESC, ID_WH_ON, ID_WH_HALF, ID_WH_PING, ID_LISTEN,
@@ -552,7 +570,7 @@ struct Widget {
     HWND edit = nullptr;
 };
 
-const int kSetW = 460, kSetH = 474;
+const int kSetW = 460, kSetH = 560, kSetBar = 504;   // kSetBar: top of the bottom button bar
 const double kSpeeds[] = { 0.5, 1, 2, 5, 10 };
 
 std::vector<Widget> g_w;
@@ -620,7 +638,7 @@ void BuildWidgets() {
     Add(W_LABEL, 2, { 20, 190, 110, 220 }, L"Note");
     Add(W_EDIT, 2, { 110, 190, 440, 220 }, L"", ID_E_NOTE);
     Add(W_TOGGLE, 2, { 20, 226, 440, 256 }, L"Half-size screenshots (smaller uploads)", ID_WH_HALF);
-    Add(W_TOGGLE, 2, { 20, 260, 440, 290 }, L"Also report when playback ends or is stopped", ID_WH_PING);
+    Add(W_TOGGLE, 2, { 20, 260, 440, 290 }, L"Also report when playback or a picture macro ends", ID_WH_PING);
     Add(W_LABEL, 2, { 20, 296, 200, 326 }, L"Capture with");
     Add(W_SEG, 2, { 220, 296, 440, 326 }, L"", ID_CAPTURE, { L"ffmpeg", L"Built-in" });
     Add(W_DYN, 2, { 20, 330, 440, 350 }, L"", ID_DYN_FF);
@@ -630,20 +648,29 @@ void BuildWidgets() {
     Add(W_DYN, 2, { 20, 390, 440, 410 }, L"", ID_DYN_WH);
 
     // Scripts
-    Add(W_SECTION, 3, { 20, 62, 440, 78 }, L"SCRIPT");
-    Add(W_DYN, 3, { 20, 84, 330, 114 }, L"", ID_DYN_SCRIPTNAME);
-    Add(W_BUTTON, 3, { 340, 84, 440, 114 }, L"Choose...", ID_B_CHOOSE);
-    Add(W_BUTTON, 3, { 20, 122, 110, 152 }, L"Edit", ID_B_EDIT);
-    Add(W_BUTTON, 3, { 118, 122, 238, 152 }, L"Test images", ID_B_TESTIMG);
+    Add(W_SECTION, 3, { 20, 62, 440, 78 }, L"MACRO");
+    Add(W_BUTTON, 3, { 20, 84, 330, 114 }, L"", ID_B_PICK);          // click to switch macro
+    Add(W_BUTTON, 3, { 340, 84, 440, 114 }, L"Browse...", ID_B_CHOOSE);
+    Add(W_BUTTON, 3, { 20, 122, 96, 152 }, L"Edit", ID_B_EDIT);
+    Add(W_BUTTON, 3, { 102, 122, 178, 152 }, L"Folder", ID_B_FOLDER);
+    Add(W_BUTTON, 3, { 184, 122, 290, 152 }, L"Test images", ID_B_TESTIMG);
     Add(W_BUTTON, 3, { 340, 122, 440, 152 }, L"Run", ID_B_RUN, {}, true);
-    Add(W_NOTE, 3, { 20, 160, 440, 178 }, L"Scripts are text files in the scripts folder.");
-    Add(W_SECTION, 3, { 20, 186, 440, 202 }, L"STATUS");
-    Add(W_DYN, 3, { 20, 210, 440, 410 }, L"", ID_DYN_SCRIPT);
+    Add(W_SECTION, 3, { 20, 170, 440, 186 }, L"MAKE A MACRO");
+    Add(W_EDIT, 3, { 20, 194, 230, 224 }, L"", ID_E_MACRONAME);
+    Add(W_BUTTON, 3, { 238, 194, 340, 224 }, L"New macro", ID_B_NEWMACRO);
+    Add(W_BUTTON, 3, { 20, 232, 140, 262 }, L"Build script", ID_B_BUILD);
+    Add(W_BUTTON, 3, { 148, 232, 268, 262 }, L"Teach", ID_B_TEACH);
+    Add(W_NOTE, 3, { 20, 270, 440, 330 },
+        L"Type a name and press New macro: Echo makes a folder for its pictures. Name them 1 Play, 2 wait Map, "
+        L"always Again, stop Warn, restart Lobby, restart 3 Dead or webhook Reward (sends it to Discord), then press Build script. Or press Teach, do it "
+        L"once in your game, and press " + HotkeyToText(g_set.hkRecord) + L" when done.");
+    Add(W_SECTION, 3, { 20, 338, 440, 354 }, L"STATUS");
+    Add(W_DYN, 3, { 20, 362, 440, 494 }, L"", ID_DYN_SCRIPT);
 
     // Bottom bar
-    Add(W_BUTTON, -1, { 20, 430, 130, 460 }, L"Load config", ID_B_LOAD);
-    Add(W_BUTTON, -1, { 138, 430, 248, 460 }, L"Save config", ID_B_SAVE);
-    Add(W_BUTTON, -1, { 360, 430, 440, 460 }, L"Done", ID_B_DONE, {}, true);
+    Add(W_BUTTON, -1, { 20, kSetBar + 12, 130, kSetBar + 42 }, L"Load config", ID_B_LOAD);
+    Add(W_BUTTON, -1, { 138, kSetBar + 12, 248, kSetBar + 42 }, L"Save config", ID_B_SAVE);
+    Add(W_BUTTON, -1, { 360, kSetBar + 12, 440, kSetBar + 42 }, L"Done", ID_B_DONE, {}, true);
 }
 
 bool* ToggleVal(int id) {
@@ -676,7 +703,9 @@ bool Enabled(const Widget& w) {
     if (w.id == ID_B_DLFF) return !FfmpegDownloading();
     if (w.id == ID_B_LOAD || w.id == ID_RECMOVES || w.id == ID_MOUSE || w.id == ID_LISTEN) return g_state != ST_RECORDING;
     if (w.id == ID_B_RUN) return g_state == ST_IDLE || g_state == ST_SCRIPT;
-    if (w.id == ID_B_CHOOSE || w.id == ID_B_TESTIMG) return g_state != ST_SCRIPT;
+    if (w.id == ID_B_CHOOSE || w.id == ID_B_TESTIMG || w.id == ID_B_PICK) return g_state != ST_SCRIPT;
+    if (w.id == ID_B_NEWMACRO || w.id == ID_B_BUILD || w.id == ID_E_MACRONAME) return g_state == ST_IDLE;
+    if (w.id == ID_B_TEACH) return g_state == ST_IDLE || (g_state == ST_RECORDING && g_teaching);
     return true;
 }
 
@@ -746,6 +775,7 @@ void SyncEdits() {
         case ID_E_EVERY: v = std::to_wstring(g_set.whEveryN); break;
         case ID_E_URL: v = g_set.whUrl; break;
         case ID_E_NOTE: v = g_set.whNote; break;
+        case ID_E_MACRONAME: v = g_newMacroName; break;
         }
         if (EditGet(w.edit) != v) SetWindowTextW(w.edit, v.c_str());
     }
@@ -768,6 +798,7 @@ void OnEditChange(int id, HWND e) {
     case ID_E_EVERY: { int v = _wtoi(s.c_str()); if (v >= 1) g_set.whEveryN = std::min(v, 100000); break; }
     case ID_E_URL: { std::lock_guard<std::mutex> lk(g_setMutex); g_set.whUrl = s; break; }
     case ID_E_NOTE: { std::lock_guard<std::mutex> lk(g_setMutex); g_set.whNote = s; break; }
+    case ID_E_MACRONAME: g_newMacroName = s; return;
     }
     SaveAppSettings();
     if (g_hMain) InvalidateRect(g_hMain, nullptr, FALSE);
@@ -822,10 +853,19 @@ void PaintButton(Graphics& g, const Widget& w, int index, bool en) {
     int dpi = g_setDpi;
     RectF r = RF(Scale(w.r, dpi));
     bool hov = g_sHover == index, pr = g_sPressed == index && hov;
+    if (w.id == ID_B_PICK) {   // macro switcher: looks like a drop-down box
+        FillRound(g, r, Sf(8, dpi), hov && en ? kPanel : kInput);
+        StrokeRound(g, r, Sf(8, dpi), hov && en ? kAccent : kBorder, 1.0f);
+        Text(g, DynText(ID_DYN_SCRIPTNAME), RectF(r.X + Sf(10, dpi), r.Y, r.Width - Sf(34, dpi), r.Height), Sf(13.5f, dpi),
+             en ? kText : kText3, StringAlignmentNear, true);
+        Text(g, L"▾", RectF(r.X + r.Width - Sf(26, dpi), r.Y, Sf(18, dpi), r.Height), Sf(13, dpi), kText2, StringAlignmentCenter);
+        return;
+    }
     uint32_t bg = w.primary ? kAccent : kPanelHi;
     FillRound(g, r, Sf(8, dpi), bg, en ? (pr ? 200 : (hov ? 255 : 230)) : 90);
     if (!w.primary) StrokeRound(g, r, Sf(8, dpi), kBorder, 1.0f);
-    std::wstring label = (w.id == ID_B_RUN && g_state == ST_SCRIPT) ? L"Stop" : w.text;
+    std::wstring label = (w.id == ID_B_RUN && g_state == ST_SCRIPT) ? L"Stop"
+                       : (w.id == ID_B_TEACH && g_teaching) ? L"Done teaching" : w.text;
     Text(g, label, r, Sf(12.5f, dpi), en ? (w.primary ? 0xFFFFFF : kText) : kText3, StringAlignmentCenter, w.primary);
 }
 
@@ -840,7 +880,7 @@ void PaintSettings(HWND h, HDC hdc) {
 
     // bottom separator
     SolidBrush sep(C(kBorder));
-    g.FillRectangle(&sep, 0.0f, (REAL)S(418, dpi), (REAL)rc.right, 1.0f);
+    g.FillRectangle(&sep, 0.0f, (REAL)S(kSetBar, dpi), (REAL)rc.right, 1.0f);
 
     for (int i = 0; i < (int)g_w.size(); i++) {
         const Widget& w = g_w[i];
@@ -964,9 +1004,111 @@ void SettingsAction(int id) {
     case ID_B_DONE:
         DestroyWindow(g_hSettings);
         return;
+    case ID_B_PICK: {
+        // Every macro: customMacros\<Name>\*.steps, then scripts\*.steps.
+        std::vector<std::wstring> paths, names;
+        auto addDir = [&](const std::wstring& dir, const std::wstring& prefix) {
+            WIN32_FIND_DATAW fd;
+            HANDLE f = FindFirstFileW((dir + L"\\*.steps").c_str(), &fd);
+            if (f == INVALID_HANDLE_VALUE) return;
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                std::wstring n = fd.cFileName;
+                paths.push_back(dir + L"\\" + n);
+                names.push_back(prefix + n.substr(0, n.size() - 6));
+            } while (FindNextFileW(f, &fd));
+            FindClose(f);
+        };
+        WIN32_FIND_DATAW fd;
+        HANDLE f = FindFirstFileW((MacrosDir() + L"\\*").c_str(), &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+                addDir(MacrosDir() + L"\\" + fd.cFileName, L"");
+            } while (FindNextFileW(f, &fd));
+            FindClose(f);
+        }
+        size_t custom = paths.size();
+        addDir(g_exeDir + L"\\scripts", L"");
+        HMENU m = CreatePopupMenu();
+        std::wstring cur = ScriptDefaultPath();
+        if (custom == 0) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"No custom macros yet (type a name, press New macro)");
+        for (size_t i = 0; i < paths.size(); i++) {
+            if (i == custom && custom > 0) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+            UINT fl = MF_STRING | (_wcsicmp(paths[i].c_str(), cur.c_str()) == 0 ? MF_CHECKED : 0);
+            AppendMenuW(m, fl, 1000 + (UINT)i, names[i].c_str());
+        }
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING, 999, L"Browse...");
+        RECT r{};
+        for (const Widget& w : g_w) if (w.id == ID_B_PICK) r = Scale(w.r, g_setDpi);
+        POINT pt{ r.left, r.bottom + 2 };
+        ClientToScreen(g_hSettings, &pt);
+        int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, g_hSettings, nullptr);
+        DestroyMenu(m);
+        if (cmd == 999) { SettingsAction(ID_B_CHOOSE); break; }
+        if (cmd >= 1000 && cmd - 1000 < (int)paths.size()) {
+            g_set.scriptPath = paths[cmd - 1000];
+            g_scriptTest = L"Switched to " + names[cmd - 1000] + L".";
+            SaveAppSettings();
+            UiRefresh();
+        }
+        break;
+    }
+    case ID_B_FOLDER: {
+        std::wstring p = ScriptDefaultPath();
+        std::wstring d = p.substr(0, p.find_last_of(L"\\/"));
+        ShellExecuteW(g_hSettings, L"open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    }
+    case ID_B_NEWMACRO: {
+        std::wstring p, msg;
+        if (MacroCreate(g_newMacroName, p, msg)) {
+            g_set.scriptPath = p;
+            g_newMacroName.clear();
+            SyncEdits();
+            std::wstring d = p.substr(0, p.find_last_of(L"\\/"));
+            ShellExecuteW(g_hSettings, L"open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        g_scriptTest = msg;
+        break;
+    }
+    case ID_B_BUILD: {
+        std::wstring p = ScriptDefaultPath(), msg;
+        if (!MacroIsCustom(p)) { g_scriptTest = L"Build script works on macros made with New macro. Make one first."; break; }
+        bool steps = true;
+        if (MacroHasSteps(p, false)) {
+            int a = MessageBoxW(g_hSettings,
+                L"Also rewrite the steps from the numbered pictures?\n\n"
+                L"Yes: rewrite the whole script (your changes to the steps are lost).\n"
+                L"No: only update the rules (always / stop / restart pictures).",
+                L"Build script", MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2);
+            if (a == IDCANCEL) break;
+            steps = a == IDYES;
+        }
+        MacroBuild(p, steps, msg);
+        g_scriptTest = msg;
+        break;
+    }
+    case ID_B_TEACH: {
+        if (g_state == ST_RECORDING && g_teaching) { StopRecording(); break; }
+        if (g_state != ST_IDLE) break;
+        std::wstring p = ScriptDefaultPath();
+        if (!MacroIsCustom(p)) { g_scriptTest = L"Teach works on macros made with New macro. Make one first."; break; }
+        if (MacroHasSteps(p, true) &&
+            MessageBoxW(g_hSettings, L"Teaching replaces this macro's steps and its numbered pictures (1.png, 2.png...). "
+                                     L"Rule pictures (always, stop, restart) are kept.\n\nTeach now?",
+                        L"Teach", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) break;
+        g_teaching = true;
+        TeachBegin();
+        StartRecording();
+        g_scriptTest = L"Teaching: go to your game and do it once. Every click saves a picture of what you clicked; "
+                       L"key presses and waits are kept too. Press " + HotkeyToText(g_set.hkRecord) + L" (or Done teaching) when done.";
+        break;
+    }
     case ID_B_CHOOSE: {
         std::wstring p = ScriptDefaultPath();
-        if (FileDialog(g_hSettings, false, L"Echo script (*.steps)\0*.steps\0All files\0*.*\0", L"steps", DefaultDir(L"scripts"), p)) {
+        if (FileDialog(g_hSettings, false, L"Echo script (*.steps)\0*.steps\0All files\0*.*\0", L"steps", DefaultDir(L"customMacros"), p)) {
             g_set.scriptPath = p;
             g_scriptTest.clear();
         }
@@ -1039,6 +1181,10 @@ LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             w.edit = CreateWindowExW(0, L"EDIT", L"", style, 0, 0, 10, 10, h, (HMENU)(INT_PTR)w.id, g_hInst, nullptr);
             if (w.id == ID_E_URL) SendMessageW(w.edit, EM_SETLIMITTEXT, 2000, 0);
             if (w.id == ID_E_NOTE) SendMessageW(w.edit, EM_SETLIMITTEXT, 300, 0);
+            if (w.id == ID_E_MACRONAME) {
+                SendMessageW(w.edit, EM_SETLIMITTEXT, 60, 0);
+                SendMessageW(w.edit, EM_SETCUEBANNER, TRUE, (LPARAM)L"Macro name");
+            }
         }
         RefreshFfmpeg();
         SyncEdits();

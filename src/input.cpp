@@ -147,7 +147,11 @@ LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL:  Push(EV_WHEEL, 0, x, y, (short)HIWORD(m->mouseData)); break;
     case WM_MOUSEHWHEEL: Push(EV_HWHEEL, 0, x, y, (short)HIWORD(m->mouseData)); break;
     }
-    if (isDown) { g_recBtnDown[btn] = true; Push(EV_BTNDOWN, (uint16_t)btn, x, y, 0); }
+    if (isDown) {
+        if (auto hook = g_recClickHook) hook(x, y, btn, NowUs());   // Teach: crop what's under the click first
+        g_recBtnDown[btn] = true;
+        Push(EV_BTNDOWN, (uint16_t)btn, x, y, 0);
+    }
     if (isUp && g_recBtnDown[btn]) { g_recBtnDown[btn] = false; Push(EV_BTNUP, (uint16_t)btn, x, y, 0); }
     return CallNextHookEx(nullptr, code, wp, lp);
 }

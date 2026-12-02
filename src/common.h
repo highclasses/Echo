@@ -180,10 +180,15 @@ struct LoopReport {
     double speed = 1.0;
     size_t events = 0;
     std::wstring macroName;
-    int kind = 0;            // 0 loop finished, 1 playback finished, 2 playback stopped, 3 test
+    int kind = 0;            // 0 loop finished, 1 playback finished, 2 playback stopped, 3 test,
+                             // 4 message from a script, 5 script finished or stopped
+    std::wstring text;       // kinds 4 and 5
 };
 void WebhookOnLoop(const LoopReport& r);   // decides whether to send, runs async
 void WebhookSendTest();
+// From a step script: a "webhook" step or rule (final = the script ended; needs finish pings on).
+// False (with why) if it wasn't sent.
+bool WebhookScript(const std::wstring& macroName, const std::wstring& text, int64_t elapsedMs, bool final, std::wstring& why);
 std::wstring FindFfmpeg();                 // empty if not found
 void FfmpegDownloadAsync();
 bool FfmpegDownloading();
@@ -196,6 +201,20 @@ void UiOpenSettings();
 void UiApplyTopmost();
 void UiRefresh();
 void UiOpenFile(const std::wstring& path);
+
+// ---------------------------------------------------------------------------
+// Custom macros (macros.cpp): customMacros\<Name>\ holds <Name>.steps and its pictures
+// ---------------------------------------------------------------------------
+std::wstring MacrosDir();
+bool MacroIsCustom(const std::wstring& scriptPath);     // inside customMacros\<Name>\ ?
+bool MacroHasSteps(const std::wstring& scriptPath, bool alsoPictures);   // step1: in the script (or numbered pictures)
+bool MacroCreate(const std::wstring& name, std::wstring& scriptPath, std::wstring& msg);
+// Writes the script from the picture names: always the rules, the steps too when steps is true.
+bool MacroBuild(const std::wstring& scriptPath, bool steps, std::wstring& msg);
+void TeachBegin();                                      // start cropping clicks (call before RecordBegin)
+void TeachCancel();
+bool TeachFinish(const std::wstring& scriptPath, const Macro& m, std::wstring& msg);
+extern void (*g_recClickHook)(int x, int y, int btn, int64_t tUs);   // called by the mouse hook while recording
 
 // ---------------------------------------------------------------------------
 // Auto-updater (update.cpp)

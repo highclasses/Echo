@@ -1,4 +1,6 @@
-- New installer (EchoSetup.exe): installs Echo for you, adds Start menu and desktop shortcuts
-- Echo now checks for updates each time it opens and can update itself in one click
-- Scripts: while watching for a picture, the log says once a minute how close it came
-- Picture folders for custom macros now live in customMacros
+- Make your own macros the easy way (Settings > Scripts): type a name and press New macro, drop in pictures named like "1 Play", "always Again", "stop Warn", "restart Lobby" or "restart 3 Dead", then press Build script
+- Or press Teach, do it once in your game, and press F9: Echo saves a picture of everything you click
+- Click the macro name to switch between your macros
+- Discord webhook for picture macros: a "webhook" line or a "webhook Reward" picture sends a screenshot, and you can get a message when a macro stops
+- Pictures are found more reliably on other screen sizes
+- When a picture isn't found, the log says how close it came
