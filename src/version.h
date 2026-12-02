@@ -4,4 +4,4 @@
 #define ECHO_VERSION "1.1.0"
 
 // GitHub repository the auto-updater checks for new releases.
-#define ECHO_REPO "lukebutnice/Echo"
+#define ECHO_REPO "highclasses/Echo"

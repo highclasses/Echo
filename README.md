@@ -4,7 +4,7 @@ A small, accurate macro recorder for Windows, in the style of TinyTask.
 
 ## Install
 
-Download **EchoSetup.exe** from the [latest release](https://github.com/lukebutnice/Echo/releases/latest) and run it.
+Download **EchoSetup.exe** from the [latest release](https://github.com/highclasses/Echo/releases/latest) and run it.
 It installs Echo to `%LOCALAPPDATA%\Programs\Echo` (no admin needed), adds Start menu and desktop shortcuts,
 and makes a `customMacros` folder for picture folders. Running it again updates Echo and keeps your macros,
 scripts, pictures and settings. Uninstall from Windows Settings > Apps.
