@@ -310,9 +310,28 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == VK_ESCAPE) DestroyWindow(h);
         else if (wp == VK_RETURN) Primary(h);
         return 0;
+    case WM_DPICHANGED: {   // moved to a monitor with different scaling
+        g_ui.dpi = HIWORD(wp);
+        const RECT* s = reinterpret_cast<const RECT*>(lp);
+        SetWindowPos(h, nullptr, s->left, s->top, s->right - s->left, s->bottom - s->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    }
     case WM_DESTROY: PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
+}
+
+// Centres a window on the monitor the mouse is on.
+void CenterOnScreen(HWND h) {
+    POINT pt{};
+    GetCursorPos(&pt);
+    MONITORINFO mi{ sizeof(mi) };
+    GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi);
+    RECT r; GetWindowRect(h, &r);
+    int w = r.right - r.left, hgt = r.bottom - r.top;
+    SetWindowPos(h, nullptr, mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2,
+                 mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - hgt) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 } // namespace
@@ -345,10 +364,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT r{ 0, 0, MulDiv(kW, g_ui.dpi, 96), MulDiv(kH, g_ui.dpi, 96) };
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_ui.dpi);
-    int w = r.right - r.left, hgt = r.bottom - r.top;
-    RECT work; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    HWND h = CreateWindowExW(0, wc.lpszClassName, L"Echo setup", style, work.left + (work.right - work.left - w) / 2,
-                             work.top + (work.bottom - work.top - hgt) / 2, w, hgt, nullptr, nullptr, hInst, nullptr);
+    HWND h = CreateWindowExW(0, wc.lpszClassName, L"Echo setup", style, 0, 0, r.right - r.left, r.bottom - r.top,
+                             nullptr, nullptr, hInst, nullptr);
     if (!h) return 1;
     g_ui.hwnd = h;
     BOOL dark = TRUE;
@@ -356,7 +373,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     COLORREF cap = CR(kBg), txt = CR(kText);
     DwmSetWindowAttribute(h, 35, &cap, sizeof(cap));
     DwmSetWindowAttribute(h, 36, &txt, sizeof(txt));
-    ShowWindow(h, SW_SHOW);
+    CenterOnScreen(h);
+    ShowWindow(h, SW_SHOWNORMAL);
+    CenterOnScreen(h);   // again, in case showing it moved it
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }

@@ -378,6 +378,13 @@ LRESULT CALLBACK DlgProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         KillTimer(h, 1);
         DestroyWindow(h);
         return 0;
+    case WM_DPICHANGED: {   // moved to a monitor with different scaling
+        g_dlg.dpi = HIWORD(wp);
+        const RECT* s = reinterpret_cast<const RECT*>(lp);
+        SetWindowPos(h, nullptr, s->left, s->top, s->right - s->left, s->bottom - s->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    }
     case WM_CLOSE:
         if (g_dlg.state == U_DOWNLOADING || g_dlg.state == U_DONE) return 0;   // let the swap finish
         DestroyWindow(h);
@@ -387,6 +394,18 @@ LRESULT CALLBACK DlgProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
+}
+
+// Centres a window on the monitor the mouse is on.
+void CenterOnScreen(HWND h) {
+    POINT pt{};
+    GetCursorPos(&pt);
+    MONITORINFO mi{ sizeof(mi) };
+    GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi);
+    RECT r; GetWindowRect(h, &r);
+    int w = r.right - r.left, hgt = r.bottom - r.top;
+    SetWindowPos(h, nullptr, mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2,
+                 mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - hgt) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // Shows the window and runs it until it closes. True if Echo.exe was replaced.
@@ -407,11 +426,8 @@ bool RunDialog(HINSTANCE hInst, const Release& rel) {
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT r{ 0, 0, MulDiv(kW, g_dlg.dpi, 96), MulDiv(kH, g_dlg.dpi, 96) };
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_dlg.dpi);
-    int w = r.right - r.left, hgt = r.bottom - r.top;
-    RECT work; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    int x = work.left + (work.right - work.left - w) / 2, y = work.top + (work.bottom - work.top - hgt) / 2;
-
-    HWND h = CreateWindowExW(0, wc.lpszClassName, L"Echo update", style, x, y, w, hgt, nullptr, nullptr, hInst, nullptr);
+    HWND h = CreateWindowExW(0, wc.lpszClassName, L"Echo update", style, 0, 0, r.right - r.left, r.bottom - r.top,
+                             nullptr, nullptr, hInst, nullptr);
     if (!h) return false;
     g_dlg.hwnd = h;
     BOOL dark = TRUE;
@@ -419,7 +435,9 @@ bool RunDialog(HINSTANCE hInst, const Release& rel) {
     COLORREF cap = CR(kBg), txt = CR(kText);
     DwmSetWindowAttribute(h, 35 /*DWMWA_CAPTION_COLOR*/, &cap, sizeof(cap));
     DwmSetWindowAttribute(h, 36 /*DWMWA_TEXT_COLOR*/, &txt, sizeof(txt));
-    ShowWindow(h, SW_SHOW);
+    CenterOnScreen(h);
+    ShowWindow(h, SW_SHOWNORMAL);
+    CenterOnScreen(h);   // again, in case showing it moved it
     SetForegroundWindow(h);
 
     MSG m;
