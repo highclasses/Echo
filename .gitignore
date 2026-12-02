@@ -21,3 +21,4 @@ ffmpeg/
 customMacros/**/*.png
 customMacros/**/*.jpg
 customMacros/**/*.bmp
+customMacros/**/*.zip
