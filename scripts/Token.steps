@@ -27,6 +27,7 @@ goto waitcancel
 # --- Restart point ------------------------------------------------------------
 restart:
 unwatch
+watch Sleep goto sleepclick  # while waiting for the map: Sleep means click it and start over (see "sleepclick:")
 wait 10
 find MapCheck SecondMap      # either one is fine
 watch Lobby Sleep Warn goto leave   # in the map now: Lobby or Sleep starts over, Warn stops (see "leave:")
@@ -66,6 +67,11 @@ find Again
 again:
 click Again
 goto restart
+
+# --- Sleep showed up while waiting for the map: click it, then start over from Play
+sleepclick:
+click Sleep
+goto top
 
 # --- Lobby, Sleep or Warn showed up ---------------------------------------------
 leave:
